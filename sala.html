@@ -91,7 +91,12 @@ const carica=()=>{for(const a of ACT){const v=S.ans[GATE[a]];if(v&&!atti[a])atti
 const aperti=()=>ACT.filter(a=>atti[a]&&(a!=='A5'||S.extra)),cur=()=>aperti().pop(),enigmi=()=>aperti().flatMap(a=>atti[a].enigmi),sospesi=()=>enigmi().filter(p=>!S.ans[p.id]);
 
 /* suono */
-let AC,voce=null,ana=null,vento=null,parlaT=[],ultima=null,ampiezza=0;const ctx=()=>{AC=AC||new(window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume();return AC};
+let AC,voce=null,ana=null,vento=null,parlaT=[],ultima=null,ampiezza=0;/* Safari: lo stato può diventare 'interrupted' (microfono, schermo intero, altra app) e va riacceso a mano; 'playback' suona anche con la modalità silenziosa */
+const sessione=t=>{try{if(navigator.audioSession&&navigator.audioSession.type!==t)navigator.audioSession.type=t}catch(e){}};
+const sveglia=()=>{if(AC&&AC.state!=='running'&&AC.state!=='closed')try{AC.resume()?.catch(()=>{})}catch(e){}};
+const ctx=()=>{if(!AC){sessione('playback');AC=new(window.AudioContext||window.webkitAudioContext)();AC.addEventListener('statechange',()=>setTimeout(sveglia,150))}sveglia();return AC};
+const pronto=async()=>{for(let i=0;i<20&&ctx().state!=='running';i++)await zz(100)};
+for(const e of['pointerdown','pointerup','touchend','click','keydown'])addEventListener(e,sveglia,true);document.addEventListener('visibilitychange',()=>document.hidden||sveglia());setInterval(sveglia,1000);
 function rintocco(f,vol=.3,len=4,at=0){if(!S.suoni)return;const c=ctx(),t=c.currentTime+at;[[1,1],[2,.55],[2.76,.35],[5.4,.16]].forEach(([m,g])=>{const o=c.createOscillator(),a=c.createGain();o.frequency.value=f*m;a.gain.setValueAtTime(0,t);a.gain.linearRampToValueAtTime(vol*g,t+.008);a.gain.exponentialRampToValueAtTime(.0004,t+len/m**.5);o.connect(a).connect(c.destination);o.start(t);o.stop(t+len+.1)})}
 function ambiente(){const f={A1:420,A2:620,A4:190,fine:330}[S.rung?'fine':cur()||'A1'];const zitto=!S.suoni||(cur()==='A3'&&!S.rung)||S.chiusa||rec;if(!vento){if(zitto)return;const c=ctx(),b=c.createBuffer(1,c.sampleRate*6,c.sampleRate),d=b.getChannelData(0);let y=0;for(let i=0;i<d.length;i++){y=y*.97+(Math.random()*2-1)*.03;d[i]=y*5}const n=6000;for(let i=0;i<n;i++)d[d.length-n+i]=d[d.length-n+i]*(1-i/n)+d[i]*i/n;const s=c.createBufferSource();s.buffer=b;s.loop=true;const q=c.createBiquadFilter();q.type='lowpass';const g=c.createGain();g.gain.value=0;const o=c.createOscillator(),og=c.createGain();o.frequency.value=.09;og.gain.value=120;o.connect(og).connect(q.frequency);o.start();s.connect(q).connect(g).connect(c.destination);s.start();vento={q,g}}
  if(f)vento.q.frequency.setTargetAtTime(f,AC.currentTime,1);vento.g.gain.setTargetAtTime(zitto?0:inCh?.05:.16,AC.currentTime,rec?.1:.8)}
@@ -99,7 +104,7 @@ let sciogli=null;function taci(){parlaT.forEach(clearTimeout);parlaT=[];if(voce)
 const segno=x=>{$('#nives').classList.toggle('parla',!!x);$('#volto').classList.toggle('parla',!!x);parlando=!!x};let parlando=false;
 const scrivi=t=>{$('#dice p').textContent=t};
 /* dice una battuta; la promessa vale true se arriva in fondo, false se viene interrotta */
-function parla(d,tieni){taci();fermaAscolto();if(tieni!==0)ultima=d;$('#ripeti').hidden=!ultima;return new Promise(async ok=>{let vivo=true;sciogli=x=>{vivo=false;ok(x)};let durata=d.t.length*68,buf=null;if(d.a&&S.suoni)try{buf=await ctx().decodeAudioData(ub64(d.a).buffer);durata=buf.duration*1000}catch(e){}if(!vivo)return;
+function parla(d,tieni){taci();fermaAscolto();if(tieni!==0)ultima=d;$('#ripeti').hidden=!ultima;return new Promise(async ok=>{let vivo=true;sciogli=x=>{vivo=false;ok(x)};let durata=d.t.length*68,buf=null;if(d.a&&S.suoni)try{buf=await ctx().decodeAudioData(ub64(d.a).buffer);durata=buf.duration*1000;await pronto()}catch(e){}if(!vivo)return;
  const fr=(d.t.match(/[^.!?…]+[.!?…]+[»"]?\s*/g)||[d.t]).reduce((a,x)=>{const u=a.length-1;if(a.length&&(a[u]+x).length<96)a[u]+=x;else a.push(x);return a},[]);const tot=fr.join('').length;let q=0;fr.forEach(x=>{parlaT.push(setTimeout(()=>scrivi(x.trim()),q));q+=durata*x.length/tot});
  segno(1);if(buf){voce=AC.createBufferSource();voce.buffer=buf;const vg=AC.createGain();vg.gain.value=2.1;ana=AC.createAnalyser();ana.fftSize=512;voce.connect(vg).connect(AC.destination);vg.connect(ana);voce.start()}else ana=null;
  parlaT.push(setTimeout(()=>{segno(0);voce=null;sciogli=null;ok(true)},durata+250))})}
@@ -175,12 +180,12 @@ async function daiAiuto(p){const n=Math.min(2,S.aiuti[p.id]||0);S.aiuti[p.id]=n+
 
 /* microfono: ascolta solo quando la luce è accesa */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,libera=false,vuoti=0;
-function micro(x){const b=$('#mic');b.classList.toggle('ascolta',!!x);b.textContent=x?'Vi ascolto…':'Parlate con Nives';if(inCh&&!attesa)stato(x?'Vi ascolta':'In linea');ambiente()}
+function micro(x){const b=$('#mic');b.classList.toggle('ascolta',!!x);b.textContent=x?'Vi ascolto…':'Parlate con Nives';if(inCh&&!attesa)stato(x?'Vi ascolta':'In linea');if(!x)sessione('playback');ambiente()}
 function fermaAscolto(){if(rec){const r=rec;rec=null;try{r.abort()}catch(e){}micro(0)}}
 function ascolta(){if(!SR||S.mic===false||rec||S.chiusa)return;const r=new SR();rec=r;r.lang='it-IT';r.interimResults=true;r.maxAlternatives=4;let fatto=false;r.onresult=e=>{if(rec!==r)return;const x=e.results[e.results.length-1];$('#voi').textContent='Voi: '+x[0].transcript;if(x.isFinal&&!fatto){fatto=true;vuoti=0;rec=null;micro(0);senti(Array.from(x,y=>y.transcript))}};
  r.onerror=e=>{if(/not-allowed|service-not-allowed|audio-capture/.test(e.error)){S.mic=false;save();dice('Il microfono non è disponibile: scrivetemi qui sotto.')}else if(e.error==='network')dice('La linea del microfono non risponde: scrivetemi qui sotto.');};
  r.onend=()=>{if(rec!==r)return;rec=null;micro(0);if(fatto||!inCh)return;if(++vuoti<3)setTimeout(()=>inCh&&!parlando&&ascolta(),300);else if(libera&&!attesa){vuoti=0;chiudiCh()}else vuoti=0};
- try{r.start();micro(1)}catch(e){rec=null;micro(0)}}
+ try{sessione('play-and-record');r.start();micro(1)}catch(e){rec=null;micro(0)}}
 function chiama(){if(S.chiusa||squillo||$('#via').hidden===false)return;if(rec){fermaAscolto();return}vuoti=0;if(!inCh){taci();apriCh(1);if(!S.sentita&&atti.A1){S.sentita=1;save();return parla(atti.A1.frasi.pronto,0).then(x=>x&&inCh&&ascolta())}}else if(parlando&&!libera)return;else taci();ascolta()}
 $('#mic').onclick=chiama;$('#giu').onclick=()=>{taci();if(libera){chiudiCh();const a=cur();scrivi(a?atti[a].voce.resta:'')}};
 addEventListener('keydown',e=>{if(e.code!=='Space'||e.repeat||/INPUT|BUTTON|DIALOG/.test(document.activeElement?.tagName)||document.querySelector('dialog[open]'))return;e.preventDefault();if(squillo)$('#rispondi').click();else if(SR&&S.mic!==false&&!$('#parla').hidden)chiama()});
@@ -202,7 +207,7 @@ const veglia=()=>navigator.wakeLock?.request('screen').catch(()=>{});document.ad
 
 /* avvio */
 carica();const ripresa=!!S.ans.g0;$('#entra').textContent=ripresa?'Riprendete la linea':'Accendete la linea';$('#zero').hidden=!ripresa;let sicuro=0;$('#zero').onclick=()=>{if(!sicuro++){$('#zero').textContent='Toccate ancora per ricominciare da capo';return}try{localStorage.removeItem(KEY)}catch(e){}location.reload()};
-const pm=$('#provaMic');if(!SR){pm.hidden=true;$('#micN').textContent='Questo browser non riconosce la voce: con Nives si scrive. Per parlarle usate Chrome sul computer o Safari sul tablet.'}else pm.onclick=()=>{S.mic=true;const r=new SR();r.lang='it-IT';r.interimResults=true;const n=$('#micN');n.textContent='Dite qualcosa…';let ok=0;r.onresult=e=>{ok=1;n.textContent='Vi sento: «'+e.results[0][0].transcript+'»'};r.onerror=e=>{ok=1;n.textContent=e.error==='not-allowed'?'Il browser non dà il permesso al microfono. Potete concederlo dalle impostazioni del sito, oppure scrivere.':'Non ho sentito niente. Riprovate.'};r.onend=()=>{if(!ok)n.textContent='Non ho sentito niente. Riprovate.'};try{r.start()}catch(e){}};
+const pm=$('#provaMic');if(!SR){pm.hidden=true;$('#micN').textContent='Questo browser non riconosce la voce: con Nives si scrive. Per parlarle usate Chrome sul computer o Safari sul tablet.'}else pm.onclick=()=>{S.mic=true;const r=new SR();r.lang='it-IT';r.interimResults=true;const n=$('#micN');n.textContent='Dite qualcosa…';let ok=0;r.onresult=e=>{ok=1;n.textContent='Vi sento: «'+e.results[0][0].transcript+'»'};r.onerror=e=>{ok=1;n.textContent=e.error==='not-allowed'?'Il browser non dà il permesso al microfono. Potete concederlo dalle impostazioni del sito, oppure scrivere.':'Non ho sentito niente. Riprovate.'};r.onend=()=>{if(!ok)n.textContent='Non ho sentito niente. Riprovate.'};try{sessione('play-and-record');r.start()}catch(e){}};
 $('#via').insertAdjacentHTML('afterbegin',S0.replace('id="c0"','id="cx"').replace('url(#c0)','url(#cx)'));scena();disegna();requestAnimationFrame(neve);
 $('#entra').onclick=()=>{$('#via').hidden=true;try{ctx()}catch(e){}intero();veglia();mossa();if(S.mic===false)delete S.mic;disegna();if(!ripresa)return parla(DATA.inizio);if(S.chiusa)return scrivi('');if(S.ans.p51)return finale(rew.p51);if(S.ans.p42&&!S.rung)return campanaPronta();if(S.rung&&!S.extra)return S.lascia?0:ultimoSquillo();const a=cur();if(!S.fatte[a])return a==='A5'?ultimoSquillo():chiamata(a);ultima=atti[a].voce;$('#ripeti').hidden=false;scrivi(atti[a].voce.resta)};
 }</script></body></html>
